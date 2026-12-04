@@ -128,7 +128,7 @@ final class ClientConfigGenerator
             '    service: $overrides[\'service\'] ?? $this->service,',
             '    pluginState: $overrides[\'pluginState\']',
             '        ?? $this->getPluginState(),',
-            '    explicitFields: $this->explicitFieldsFor($overrides),',
+            '    configSources: $this->configSourcesFor($overrides),',
             '    identityResolvers: $overrides[\'identityResolvers\']',
             '        ?? $this->identityResolvers',
             ');'
