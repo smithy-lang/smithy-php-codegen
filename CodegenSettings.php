@@ -57,9 +57,11 @@ final class CodegenSettings
      * @param array<string, array<string, string>> $operationConstants
      * @param string $clientBaseClass Base class with an AbstractClient-
      *     compatible constructor accepting the configured client config
-     *     class and PluginCollection.
+     *     class and PluginCollection. The client generator loads it to
+     *     read its method names.
      * @param string $clientBaseInterface Parent interface implemented by
-     *     the generated service client interface.
+     *     the generated service client interface. The client generator
+     *     loads it to read its method names.
      * @param array<string, array<string, string>> $shapeConstants
      * @param array<string, list<string>> $errorDiscriminators
      * @param array<string, int> $schemaTraitIndices
