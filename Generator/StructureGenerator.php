@@ -532,7 +532,14 @@ final class StructureGenerator
             'bigDecimal' => 'new BigDecimal('
                 . $this->renderDefaultLiteral((string) $value)
                 . ')',
-            'document' => $this->renderDocumentDefault($writer, $value),
+            'document' => $this->renderDocumentDefault(
+                $writer,
+                $value,
+                $this->model->isMemberDefaultEmptyObject(
+                    $shapeId,
+                    $memberName
+                )
+            ),
             default => $this->renderDefaultLiteral($value)
         };
     }
@@ -609,16 +616,41 @@ final class StructureGenerator
                 : $rendered . '.0';
     }
 
+    /**
+     * Render a document `@default` as a direct document construction.
+     *
+     * `AbstractDocument::fromValue()` is declared to return
+     * `?AbstractDocument`, so its result cannot be assigned to the
+     * non-nullable property of a defaulted member. The concrete class is
+     * the one that `fromValue()` picks for the value, with one exception:
+     * an empty JSON object (`{}`) is a map document. The decoded model
+     * holds `{}` and `[]` as the same empty array, for which `fromValue()`
+     * gives a list document.
+     */
     private function renderDocumentDefault(
         PhpCodeWriter $writer,
-        mixed $value
+        mixed $value,
+        bool $emptyObject
     ): string
     {
+        $documentClass = match (true) {
+            is_bool($value) => 'BooleanDocument',
+            is_int($value) => 'IntegerDocument',
+            is_float($value) => 'DoubleDocument',
+            is_string($value) => 'StringDocument',
+            is_array($value) && $value === [] => $emptyObject
+                ? 'MapDocument'
+                : 'ListDocument',
+            default => throw new \LogicException(
+                'Unsupported document @default value: '
+                    . var_export($value, true)
+            )
+        };
         $writer->addImport(
-            'Smithy\\Core\\Shape\\Document\\AbstractDocument'
+            'Smithy\\Core\\Shape\\Document\\' . $documentClass
         );
 
-        return 'AbstractDocument::fromValue('
+        return 'new ' . $documentClass . '('
             . $this->renderDefaultLiteral($value)
             . ')';
     }

@@ -52,6 +52,16 @@ final class SmithyModel
     private array $paginationPageSizeMembers = [];
 
     /**
+     * Document members whose `@default` is an empty JSON object: ID of the
+     * shape that declares the member => member name => true. Only a model
+     * loaded from JSON text has entries, because the decoded model holds
+     * `{}` and `[]` as the same empty array.
+     *
+     * @var array<string, array<string, true>>
+     */
+    private array $emptyObjectDefaults = [];
+
+    /**
      * @param array<string, array<string, mixed>> $shapes
      * @param array<string, mixed> $metadata
      */
@@ -102,7 +112,59 @@ final class SmithyModel
     {
         $data = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
 
-        return self::fromArray($data);
+        $model = self::fromArray($data);
+        $model->emptyObjectDefaults = $model->findEmptyObjectDefaults($json);
+
+        return $model;
+    }
+
+    /**
+     * Find the document members whose `@default` is an empty JSON object.
+     *
+     * The decoded model holds `{}` and `[]` as the same empty array, so
+     * the text is decoded a second time, into objects. That decode costs
+     * memory, so it runs only when a document member has a default that
+     * decoded to an empty array. The result is empty when that decode
+     * rejects the text.
+     *
+     * @return array<string, array<string, true>>
+     */
+    private function findEmptyObjectDefaults(string $json): array
+    {
+        $candidates = [];
+        foreach ($this->shapes as $shapeId => $shape) {
+            foreach ($shape['members'] ?? [] as $memberName => $member) {
+                $type = $this->getShapeType($member['target'] ?? '');
+                $traits = $member['traits'] ?? [];
+                if ($type === 'document'
+                    && ($traits['smithy.api#default'] ?? null) === []
+                ) {
+                    $candidates[] = [(string) $shapeId, (string) $memberName];
+                }
+            }
+        }
+        if ($candidates === []) {
+            return [];
+        }
+
+        try {
+            $root = \json_decode($json, false, 512, JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            // The array decode accepted this text. The object decode
+            // rejects a property name that starts with a NUL byte.
+            return [];
+        }
+
+        $found = [];
+        foreach ($candidates as [$shapeId, $memberName]) {
+            $default = $root->shapes->{$shapeId}->members->{$memberName}
+                ->traits->{'smithy.api#default'} ?? null;
+            if ($default instanceof \stdClass) {
+                $found[$shapeId][$memberName] = true;
+            }
+        }
+
+        return $found;
     }
 
     /**
@@ -1089,6 +1151,44 @@ final class SmithyModel
         $members = $this->getMembers($shapeId);
         $traits = $members[$memberName]['traits'] ?? [];
         return $traits['smithy.api#default'] ?? null;
+    }
+
+    /**
+     * Whether the `@default` of a document member is an empty JSON object
+     * (`{}`).
+     *
+     * {@see getMemberDefault()} returns the same empty array for `{}` and
+     * for `[]`. The difference is known only for a model that was loaded
+     * from JSON text ({@see fromJson()}, {@see fromFile()}). A member that
+     * the shape gets from a mixin resolves as in {@see getMembers()}: a
+     * local member wins, then the last mixin that has the member.
+     *
+     * @param string $shapeId Parent shape ID
+     * @param string $memberName Member name
+     * @return bool
+     */
+    public function isMemberDefaultEmptyObject(
+        string $shapeId,
+        string $memberName
+    ): bool
+    {
+        $shape = $this->shapes[$shapeId] ?? [];
+        if (isset($shape['members'][$memberName])) {
+            return isset($this->emptyObjectDefaults[$shapeId][$memberName]);
+        }
+
+        $owner = null;
+        foreach ($shape['mixins'] ?? [] as $mixin) {
+            $mixinId = $mixin['target'] ?? null;
+            if ($mixinId !== null
+                && isset($this->getMembers($mixinId)[$memberName])
+            ) {
+                $owner = $mixinId;
+            }
+        }
+
+        return $owner !== null
+            && $this->isMemberDefaultEmptyObject($owner, $memberName);
     }
 
     /**
