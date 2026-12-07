@@ -199,18 +199,26 @@ final class PhpCodeWriter
      * tags, etc.) are emitted verbatim so callers stay in control of
      * paragraph structure.
      *
+     * Each `"` is written as `&quot;` when the double quotes of the
+     * block sit in more than one tag section, so that no string hides a
+     * tag line; see {@see quotesSpanTagSections()}.
+     *
      * @param string[] $lines
      */
     public function writeDocBlock(array $lines): self
     {
+        $lines = \str_replace('*/', '* /', $lines);
+        $wrapped = self::wrapDocLines($lines);
+        if (self::quotesSpanTagSections($wrapped)) {
+            // Escape, then wrap again: `&quot;` is longer than `"`.
+            $wrapped = self::wrapDocLines(
+                \str_replace('"', '&quot;', $lines)
+            );
+        }
+
         $this->writeLine('/**');
-        foreach ($lines as $line) {
-            $line = \str_replace('*/', '* /', $line);
-            foreach (self::wrapDocLine($line) as $wrapped) {
-                $this->writeLine(
-                    $wrapped === '' ? ' *' : ' * ' . $wrapped
-                );
-            }
+        foreach ($wrapped as $line) {
+            $this->writeLine($line === '' ? ' *' : ' * ' . $line);
         }
         $this->writeLine(' */');
 
@@ -291,6 +299,9 @@ final class PhpCodeWriter
      * below the budget. Falls back to a hard split at the boundary
      * only when the prefix has no whitespace at all - rare enough
      * (`URL`s, single tokens) that a mid-word break is acceptable.
+     * The hard split moves before a `&quot;` that starts in the last
+     * five characters before the boundary, so that a quote that
+     * {@see writeDocBlock()} escaped stays whole.
      *
      * @return list<string>
      */
@@ -320,7 +331,16 @@ final class PhpCodeWriter
         while (\strlen($remaining) > $width) {
             $breakAt = \strrpos(\substr($remaining, 0, $width + 1), ' ');
             if ($breakAt === false || $breakAt === 0) {
-                $breakAt = $width;
+                // The search starts after the first character, so the
+                // split point stays above 0.
+                $entity = \strpos(
+                    $remaining,
+                    '&quot;',
+                    \max(1, $width - 5)
+                );
+                $breakAt = $entity !== false && $entity < $width
+                    ? $entity
+                    : $width;
             }
             if ($breakAt < $minBreak) {
                 $breakAt = $minBreak;
@@ -333,6 +353,52 @@ final class PhpCodeWriter
             $lines[] = $remaining;
         }
         return $lines;
+    }
+
+    /**
+     * Wrap each docblock line with {@see wrapDocLine()}.
+     *
+     * @param string[] $lines
+     *
+     * @return list<string>
+     */
+    private static function wrapDocLines(array $lines): array
+    {
+        $wrapped = [];
+        foreach ($lines as $line) {
+            \array_push($wrapped, ...self::wrapDocLine($line));
+        }
+
+        return $wrapped;
+    }
+
+    /**
+     * Whether double quotes appear in more than one tag section.
+     *
+     * A tag section is the description, or a tag line with the lines up
+     * to the next tag line. phpstan/phpdoc-parser can read a `"` up to
+     * the next `"` as one string, also over line ends (its Doctrine
+     * annotation string token). A tag line inside such a string
+     * is text to the parser, and its tag is lost. That needs a `"` before
+     * the tag line and a `"` on or after it, so a block whose double
+     * quotes all sit in one section keeps every tag.
+     *
+     * @param list<string> $lines Docblock lines as written.
+     */
+    private static function quotesSpanTagSections(array $lines): bool
+    {
+        $section = 0;
+        $sectionsWithQuote = [];
+        foreach ($lines as $line) {
+            if (\str_starts_with(\ltrim($line), '@')) {
+                $section++;
+            }
+            if (\str_contains($line, '"')) {
+                $sectionsWithQuote[$section] = true;
+            }
+        }
+
+        return \count($sectionsWithQuote) > 1;
     }
 
     /**
