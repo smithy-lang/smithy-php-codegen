@@ -14,6 +14,7 @@ use Smithy\Codegen\Model\SmithyModel;
 use Smithy\Codegen\PhpSymbolProviderInterface;
 use Smithy\Codegen\PriorCodegenEvaluator;
 use Smithy\Codegen\Writer\PhpCodeWriter;
+use Smithy\Core\Serde\SchemaTraits;
 
 /**
  * Generates a centralized Schemas class for a service.
@@ -46,58 +47,6 @@ final class SchemasGenerator
      * generated shape classes live in sub-namespaces, never the root.
      */
     private const SHARED_MEMBERS_CLASS = 'SchemasMembers';
-
-    private const DIRECT_MEMBER_TRAITS_BY_ID = [
-        'smithy.rules#contextParam' => true,
-    ];
-
-    /** Map from model trait string IDs -> Schema::T_* int constants */
-    private const TRAIT_INDEX_MAP = [
-        'smithy.api#xmlName' => 0,
-        'smithy.api#xmlNamespace' => 1,
-        'smithy.api#xmlAttribute' => 2,
-        'smithy.api#xmlFlattened' => 3,
-        'smithy.api#timestampFormat' => 4,
-        'smithy.api#httpHeader' => 5,
-        'smithy.api#httpLabel' => 6,
-        'smithy.api#httpPayload' => 7,
-        'smithy.api#httpPrefixHeaders' => 8,
-        'smithy.api#httpQuery' => 9,
-        'smithy.api#httpQueryParams' => 10,
-        'smithy.api#httpResponseCode' => 11,
-        'smithy.api#jsonName' => 12,
-        'smithy.api#mediaType' => 13,
-        'smithy.api#required' => 14,
-        'smithy.api#sparse' => 15,
-        'smithy.api#streaming' => 16,
-        'smithy.api#idempotencyToken' => 19,
-        'smithy.api#sensitive' => 20,
-        'smithy.api#error' => 23,
-        'smithy.api#readonly' => 24,
-        'smithy.api#idempotent' => 25,
-        'smithy.api#retryable' => 26
-    ];
-
-    /** Traits that should propagate from target to member schema if not already set */
-    private const PROPAGATE_TRAITS = [
-        'smithy.api#timestampFormat',
-        'smithy.api#xmlNamespace',
-        'smithy.api#xmlAttribute',
-        'smithy.api#streaming',
-        // @mediaType propagates so the runtime can detect base64 encoding
-        // on `@httpHeader` members whose target string carries the trait
-        // (the HttpStructBindingExtensionProvider reads it off the member).
-        'smithy.api#mediaType',
-        // @sparse lives on the list/map *shape*, but the runtime serializer
-        // / deserializer only sees the member schema when iterating a
-        // struct's members. Propagating to the member lets it check
-        // `T_SPARSE` without an extra `$schema->target` resolve.
-        'smithy.api#sparse',
-        // @sensitive lives on the target shape (for example `SecretString`).
-        // Propagate so generated member schemas trip runtime redaction checks
-        // without resolving the target schema first.
-        'smithy.api#sensitive'
-    ];
 
     private ?PhpCodeWriter $activeWriter = null;
 
@@ -286,13 +235,7 @@ final class SchemasGenerator
 
         $rootTraits = $this->buildRootTraits(
             $shapeId,
-            [
-                'smithy.api#xmlName',
-                'smithy.api#xmlNamespace',
-                'smithy.api#error',
-                'smithy.api#retryable',
-                'smithy.api#sensitive'
-            ]
+            SchemaTraits::STRUCTURE_ROOT_BY_ID
         );
         $rootTraitsStr = $this->renderTraitsArray($rootTraits);
         $rootTraitsByIdStr = $this->renderTraitsById($rootTraits);
@@ -369,7 +312,7 @@ final class SchemasGenerator
         $members = $this->model->getMembers($shapeId);
         $rootTraits = $this->buildRootTraits(
             $shapeId,
-            ['smithy.api#sensitive']
+            SchemaTraits::UNION_ROOT_BY_ID
         );
         $rootTraitsStr = $this->renderTraitsArray($rootTraits);
         $rootTraitsByIdStr = $this->renderTraitsById($rootTraits);
@@ -440,7 +383,7 @@ final class SchemasGenerator
 
         $rootTraits = $this->buildRootTraits(
             $shapeId,
-            ['smithy.api#xmlName', 'smithy.api#xmlNamespace']
+            SchemaTraits::ENUM_ROOT_BY_ID
         );
         $rootTraitsStr = $this->renderTraitsArray($rootTraits);
         $rootTraitsByIdStr = $this->renderTraitsById($rootTraits);
@@ -493,7 +436,7 @@ final class SchemasGenerator
         $traitsByIdStr = $this->renderTraitsById($traits);
         $directTraitsByIdStr = $this->renderDirectTraitsById(
             $memberTraits,
-            self::DIRECT_MEMBER_TRAITS_BY_ID
+            SchemaTraits::DIRECT_MEMBER_BY_ID
         );
 
         // Build collection sub-schema parameters
@@ -609,14 +552,14 @@ final class SchemasGenerator
         }
         $targetTraits = $this->buildRootTraits(
             $targetId,
-            self::PROPAGATE_TRAITS
+            SchemaTraits::PROPAGATE_BY_ID
         );
         $propagatedTraits = \array_fill_keys(
-            self::PROPAGATE_TRAITS,
+            SchemaTraits::PROPAGATE_BY_ID,
             true
         ) + \array_diff_key(
             $this->configuredTraitIds(),
-            self::TRAIT_INDEX_MAP
+            SchemaTraits::INDEX_BY_ID
         );
         foreach ($propagatedTraits as $traitId => $_) {
             if (!\array_key_exists($traitId, $traits)
@@ -806,7 +749,7 @@ final class SchemasGenerator
      */
     private function traitIndexMap(): array
     {
-        return self::TRAIT_INDEX_MAP
+        return SchemaTraits::INDEX_BY_ID
             + $this->settings->schemaTraitIndices;
     }
 
@@ -848,7 +791,7 @@ final class SchemasGenerator
             );
             $listMemberDirectTraitsByIdStr = $this->renderDirectTraitsById(
                 $memberTraits,
-                self::DIRECT_MEMBER_TRAITS_BY_ID
+                SchemaTraits::DIRECT_MEMBER_BY_ID
             );
             $memberMembers = $cut ? '' : $this->buildInlineMembers(
                 $memberTarget,
@@ -899,7 +842,7 @@ final class SchemasGenerator
             $keyTraitsByIdStr = $this->renderTraitsById($builtKeyTraits);
             $keyDirectTraitsByIdStr = $this->renderDirectTraitsById(
                 $keyTraits,
-                self::DIRECT_MEMBER_TRAITS_BY_ID
+                SchemaTraits::DIRECT_MEMBER_BY_ID
             );
             $builtValueTraits = $this->buildMemberTraits($valueTraits);
             $this->propagateTargetTraits(
@@ -912,7 +855,7 @@ final class SchemasGenerator
             );
             $valueDirectTraitsByIdStr = $this->renderDirectTraitsById(
                 $valueTraits,
-                self::DIRECT_MEMBER_TRAITS_BY_ID
+                SchemaTraits::DIRECT_MEMBER_BY_ID
             );
             $valueMembers = $cut ? '' : $this->buildInlineMembers(
                 $valueTarget,
@@ -1139,7 +1082,7 @@ final class SchemasGenerator
             $memTraitsByIdStr = $this->renderTraitsById($memTraits);
             $memDirectTraitsByIdStr = $this->renderDirectTraitsById(
                 $directMemTraits,
-                self::DIRECT_MEMBER_TRAITS_BY_ID
+                SchemaTraits::DIRECT_MEMBER_BY_ID
             );
             $memCollectionParams = $this->buildCollectionParams(
                 $memTargetId,

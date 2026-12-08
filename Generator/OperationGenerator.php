@@ -15,6 +15,7 @@ use Smithy\Codegen\PhpSymbolProviderInterface;
 use Smithy\Codegen\PriorCodegenEvaluator;
 use Smithy\Codegen\Writer\PhpCodeWriter;
 use Smithy\Core\Model\EffectiveAuthSchemes;
+use Smithy\Core\Serde\SchemaTraits;
 
 /**
  * Generates PHP operation metadata classes from Smithy operation shapes.
@@ -28,11 +29,6 @@ use Smithy\Core\Model\EffectiveAuthSchemes;
  */
 final class OperationGenerator
 {
-    private const DIRECT_OPERATION_TRAITS_BY_ID = [
-        'smithy.rules#operationContextParams' => true,
-        'smithy.rules#staticContextParams' => true,
-    ];
-
     /** @var array<string, string>|null */
     private ?array $serviceIdByOperation = null;
 
@@ -324,7 +320,7 @@ final class OperationGenerator
             $this->settings->operationSchemaTraits[$shapeId] ?? [],
             $this->filterDirectTraitsById(
                 $traits,
-                self::DIRECT_OPERATION_TRAITS_BY_ID
+                SchemaTraits::DIRECT_OPERATION_BY_ID
             ),
             $schemaClass
         );
