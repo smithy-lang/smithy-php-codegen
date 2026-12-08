@@ -104,7 +104,6 @@ final class StructureGenerator
         // marker), so generated code only declares the leaf.
         $writer->addImport('Smithy\\Core\\Serde\\SerializableStructInterface');
         $writer->addImport('Smithy\\Core\\Serde\\ShapeSerializerInterface');
-        $writer->addImport('Smithy\\Core\\Serde\\Schema');
         if ($paginationTokenMember !== null) {
             $writer->addImport(
                 'Smithy\\Client\\Pagination\\PaginatedRequestInterface'
@@ -166,6 +165,15 @@ final class StructureGenerator
                 $writer->addImport($phpType->fqcn);
             }
         }
+
+        // A model shape may have the short name `Schema`: this class itself,
+        // or a member type. The model class keeps the short name, and the
+        // runtime schema class gets an alias.
+        $schemaClass = $writer->addImportReference(
+            'Smithy\\Core\\Serde\\Schema',
+            'SmithySchema',
+            [$className]
+        );
 
         $readonlyArrayAccessTrait = $withArrayAccess
             ? $writer->addImportReference(
@@ -287,14 +295,16 @@ final class StructureGenerator
         $writer->writeLine();
 
         // Private static schema properties
-        $writer->writeLine('private static Schema $SCHEMA;');
+        $writer->writeLine("private static {$schemaClass} \$SCHEMA;");
 
         $members = $this->model->getMembers($shapeId);
         if (!empty($members)) {
             $membersIndexed = $this->getMembersIndexed($shapeId);
             foreach ($membersIndexed as $memberName => $memberDef) {
                 $constName = $this->toSchemaConstName($memberName);
-                $writer->writeLine("private static Schema \${$constName};");
+                $writer->writeLine(
+                    "private static {$schemaClass} \${$constName};"
+                );
             }
         }
         $writer->writeLine();
@@ -314,7 +324,7 @@ final class StructureGenerator
         $writer->writeLine();
 
         // Generate schema() method with lazy caching
-        $this->writeSchemaMethod($writer, $shapeId);
+        $this->writeSchemaMethod($writer, $shapeId, $schemaClass);
 
         if ($paginationTokenMember !== null) {
             $writer->writeLine();
@@ -343,10 +353,10 @@ final class StructureGenerator
         $writer->writeLine();
         $this->writeSerializeMembersMethod($writer, $shapeId);
         $writer->writeLine();
-        $this->writeGetMemberValueMethod($writer, $shapeId);
+        $this->writeGetMemberValueMethod($writer, $shapeId, $schemaClass);
         $writer->writeLine();
         if ($members !== []) {
-            $this->writeWithMemberValueMethod($writer, $shapeId);
+            $this->writeWithMemberValueMethod($writer, $shapeId, $schemaClass);
             $writer->writeLine();
         }
 
@@ -1180,7 +1190,11 @@ final class StructureGenerator
 
 
 
-    private function writeSchemaMethod(PhpCodeWriter $writer, string $shapeId): void
+    private function writeSchemaMethod(
+        PhpCodeWriter $writer,
+        string $shapeId,
+        string $schemaClass
+    ): void
     {
         // Symbol provider centralizes the error-suffix rule.
         $className = $this->symbolProvider->toShortClassName($shapeId);
@@ -1193,7 +1207,9 @@ final class StructureGenerator
         $membersIndexed = $this->getMembersIndexed($shapeId);
 
         $writer->writeDocBlock(['Get the shape schema.']);
-        $writer->writeLine('public static function schema(): Schema');
+        $writer->writeLine(
+            "public static function schema(): {$schemaClass}"
+        );
         $writer->openBlock('{');
 
         if (empty($membersIndexed)) {
@@ -1227,7 +1243,9 @@ final class StructureGenerator
         $writer->writeLine();
 
         $writer->writeDocBlock(['Get the shape schema for this instance.']);
-        $writer->writeLine('public function getSchema(): Schema');
+        $writer->writeLine(
+            "public function getSchema(): {$schemaClass}"
+        );
         $writer->openBlock('{');
         $writer->writeLine('return self::schema();');
         $writer->closeBlock();
@@ -1476,12 +1494,19 @@ final class StructureGenerator
         $writer->closeBlock();
     }
 
-    private function writeGetMemberValueMethod(PhpCodeWriter $writer, string $shapeId): void
+    private function writeGetMemberValueMethod(
+        PhpCodeWriter $writer,
+        string $shapeId,
+        string $schemaClass
+    ): void
     {
         $members = $this->getMembersIndexed($shapeId);
 
         $writer->writeDocBlock(['Get a modeled member value.']);
-        $writer->writeLine('public function getMemberValue(Schema $member): mixed');
+        $writer->writeLine(
+            "public function getMemberValue({$schemaClass} \$member): "
+                . 'mixed'
+        );
         $writer->openBlock('{');
         $writer->writeLine('return match ($member->memberIndex) {');
         $writer->pushIndent();
@@ -1508,7 +1533,8 @@ final class StructureGenerator
      */
     private function writeWithMemberValueMethod(
         PhpCodeWriter $writer,
-        string $shapeId
+        string $shapeId,
+        string $schemaClass
     ): void
     {
         $values = [];
@@ -1518,7 +1544,8 @@ final class StructureGenerator
 
         $writer->writeDocBlock(['Return a copy with one member replaced.']);
         $writer->writeLine(
-            'public function withMemberValue(Schema $member, mixed $value): '
+            "public function withMemberValue({$schemaClass} \$member, "
+                . 'mixed $value): '
                 . 'static'
         );
         $writer->openBlock('{');

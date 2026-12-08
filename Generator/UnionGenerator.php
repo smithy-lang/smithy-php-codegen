@@ -130,22 +130,30 @@ final class UnionGenerator
         // Add imports
         $writer->addImport('Smithy\\Core\\Shape\\UnionInterface');
         $writer->addImport('Smithy\\Core\\Shape\\Utils\\ArrayShapeSerializer');
-        $writer->addImport('Smithy\\Core\\Serde\\Schema');
         $writer->addImport('Smithy\\Core\\Serde\\ShapeSerializerInterface');
         $writer->addImport('Smithy\\Core\\Shape\\ShapeType');
+
+        // Register modeled member imports first. A member type may have the
+        // short name `Schema`, and the model class keeps that name.
+        foreach ($this->model->getMembers($shapeId) as $memberName => $_) {
+            $phpType = $this->symbolProvider->toMemberType(
+                $shapeId,
+                $memberName
+            );
+            if ($phpType->requiresImport() && $phpType->fqcn !== null) {
+                $writer->addImport($phpType->fqcn);
+            }
+        }
+        $schemaClass = $writer->addImportReference(
+            'Smithy\\Core\\Serde\\Schema',
+            'SmithySchema',
+            [$className, ...\array_column($variantNames, 'class')]
+        );
+
         $withSensitiveStringable =
             $this->sensitiveShapeDetector->containsSensitiveData($shapeId);
         $jsonSerializable = null;
         if ($withSensitiveStringable) {
-            foreach ($this->model->getMembers($shapeId) as $memberName => $_) {
-                $phpType = $this->symbolProvider->toMemberType(
-                    $shapeId,
-                    $memberName
-                );
-                if ($phpType->requiresImport() && $phpType->fqcn !== null) {
-                    $writer->addImport($phpType->fqcn);
-                }
-            }
             $jsonSerializable = $writer->addImportReference(
                 'JsonSerializable',
                 'PhpJsonSerializable',
@@ -238,7 +246,7 @@ final class UnionGenerator
         );
 
         // schema() method
-        $this->writeSchemaMethod($writer, $shapeId);
+        $this->writeSchemaMethod($writer, $shapeId, $schemaClass);
         $writer->writeLine();
 
         // create() method for internal deserialization
@@ -473,7 +481,11 @@ final class UnionGenerator
      *
      * @return void
      */
-    private function writeSchemaMethod(PhpCodeWriter $writer, string $shapeId): void
+    private function writeSchemaMethod(
+        PhpCodeWriter $writer,
+        string $shapeId,
+        string $schemaClass
+    ): void
     {
         $className = $this->symbolProvider->toShortClassName($shapeId);
         $methodName = lcfirst($className);
@@ -486,14 +498,14 @@ final class UnionGenerator
         $writer->addImport($schemasNamespace);
 
         $writer->writeDocBlock(['Get the shape schema.']);
-        $writer->writeLine('public static function schema(): Schema');
+        $writer->writeLine("public static function schema(): {$schemaClass}");
         $writer->openBlock('{');
         $writer->writeLine("return Schemas::{$methodName}();");
         $writer->closeBlock();
         $writer->writeLine();
 
         $writer->writeDocBlock(['Get the shape schema for this instance.']);
-        $writer->writeLine('public function getSchema(): Schema');
+        $writer->writeLine("public function getSchema(): {$schemaClass}");
         $writer->openBlock('{');
         $writer->writeLine('return self::schema();');
         $writer->closeBlock();

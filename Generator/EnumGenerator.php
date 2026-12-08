@@ -79,7 +79,13 @@ final class EnumGenerator
 
         $writer = new PhpCodeWriter($namespace);
         $writer->addImport('Smithy\\Core\\Shape\\EnumInterface');
-        $writer->addImport('Smithy\\Core\\Serde\\Schema');
+        // An enum may have the short name `Schema`. The enum keeps it, and
+        // the runtime schema class gets an alias.
+        $schemaClass = $writer->addImportReference(
+            'Smithy\\Core\\Serde\\Schema',
+            'SmithySchema',
+            [$className]
+        );
         $writer->addImport('Smithy\\Core\\Serde\\ShapeSerializerInterface');
         $writer->addImport($this->settings->namespace . '\\Schemas');
 
@@ -240,14 +246,14 @@ final class EnumGenerator
         // schema (validators, type-stamping codecs).
         $schemaMethod = lcfirst($className);
         $writer->writeDocBlock(['Get the shape schema.']);
-        $writer->writeLine('public static function schema(): Schema');
+        $writer->writeLine("public static function schema(): {$schemaClass}");
         $writer->openBlock('{');
         $writer->writeLine("return Schemas::{$schemaMethod}();");
         $writer->closeBlock();
         $writer->writeLine();
 
         $writer->writeDocBlock(['Get the shape schema for this instance.']);
-        $writer->writeLine('public function getSchema(): Schema');
+        $writer->writeLine("public function getSchema(): {$schemaClass}");
         $writer->openBlock('{');
         $writer->writeLine('return self::schema();');
         $writer->closeBlock();
