@@ -12,6 +12,7 @@ namespace Smithy\Codegen\Model;
 use Smithy\Client\Waiter\WaiterDefinitionNormalizer;
 use Smithy\Codegen\ShapeCategory;
 use Smithy\Core\Model\EffectiveAuthSchemes;
+use Smithy\Core\Model\MemberOrder;
 
 /**
  * Represents a parsed Smithy JSON AST model.
@@ -1103,14 +1104,24 @@ final class SmithyModel
             return false;
         }
 
+        $memberTraits = $members[$memberName]['traits'] ?? [];
+
+        return $this->isShapeClientOptional($shapeId)
+            || isset($memberTraits['smithy.api#clientOptional']);
+    }
+
+    /**
+     * Return true when every member of a structure is client optional:
+     * the structure is an operation input or carries `@input`.
+     */
+    private function isShapeClientOptional(string $shapeId): bool
+    {
         $role = $this->operationRoles[$shapeId] ?? null;
         $shapeTraits = $this->shapes[$shapeId]['traits'] ?? [];
-        $memberTraits = $members[$memberName]['traits'] ?? [];
 
         return $role === 'input'
             || $role === 'both'
-            || isset($shapeTraits['smithy.api#input'])
-            || isset($memberTraits['smithy.api#clientOptional']);
+            || isset($shapeTraits['smithy.api#input']);
     }
 
     /**
@@ -1215,30 +1226,12 @@ final class SmithyModel
     public function isMemberDefaulted(string $shapeId, string $memberName): bool
     {
         $members = $this->getMembers($shapeId);
-        if (!isset($members[$memberName])
-            || $this->isMemberClientOptional($shapeId, $memberName)
-        ) {
-            return false;
-        }
-        $traits = $members[$memberName]['traits'] ?? [];
-        if (!array_key_exists('smithy.api#default', $traits)) {
-            return false;
-        }
-        $value = $traits['smithy.api#default'];
-        if ($value === null) {
-            return false;
-        }
-        if (is_bool($value)
-            || is_int($value)
-            || is_float($value)
-            || is_string($value)
-        ) {
-            return true;
-        }
-        if (is_array($value) && $value === []) {
-            return true;
-        }
-        return false;
+
+        return isset($members[$memberName])
+            && MemberOrder::isDefaulted(
+                $members[$memberName],
+                $this->isShapeClientOptional($shapeId)
+            );
     }
 
 
@@ -1283,22 +1276,11 @@ final class SmithyModel
     {
         $members = $this->getMembers($shapeId);
 
+        $clientOptional = $this->isShapeClientOptional($shapeId);
         if ($preservedOrder === null || $preservedOrder === []) {
             // Fresh ordering: `@required` members, then defaulted, then
             // optional.
-            $required = [];
-            $defaulted = [];
-            $optional = [];
-            foreach ($members as $name => $def) {
-                if (isset($def['traits']['smithy.api#required'])) {
-                    $required[$name] = $def;
-                } elseif ($this->isMemberDefaulted($shapeId, $name)) {
-                    $defaulted[$name] = $def;
-                } else {
-                    $optional[$name] = $def;
-                }
-            }
-            return \array_merge($required, $defaulted, $optional);
+            return MemberOrder::sort($members, $clientOptional);
         }
 
         // Preserved ordering. Two passes:
@@ -1318,23 +1300,13 @@ final class SmithyModel
             }
         }
 
-        $newRequired = [];
-        $newDefaulted = [];
-        $newOptional = [];
-        foreach ($members as $name => $def) {
-            if (isset($consumed[$name])) {
-                continue;
-            }
-            if (isset($def['traits']['smithy.api#required'])) {
-                $newRequired[$name] = $def;
-            } elseif ($this->isMemberDefaulted($shapeId, $name)) {
-                $newDefaulted[$name] = $def;
-            } else {
-                $newOptional[$name] = $def;
-            }
-        }
-
-        return \array_merge($result, $newRequired, $newDefaulted, $newOptional);
+        return \array_merge(
+            $result,
+            MemberOrder::sort(
+                \array_diff_key($members, $consumed),
+                $clientOptional
+            )
+        );
     }
 
 
