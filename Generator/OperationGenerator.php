@@ -73,11 +73,18 @@ final class OperationGenerator
         $inputTarget = $shape['input']['target'] ?? 'smithy.api#Unit';
         $outputTarget = $shape['output']['target'] ?? 'smithy.api#Unit';
 
-        $inputClass = $this->symbolProvider->toShortClassName($inputTarget);
-        $writer->addImport($this->symbolProvider->toClassName($inputTarget));
-
-        $outputClass = $this->symbolProvider->toShortClassName($outputTarget);
-        $writer->addImport($this->symbolProvider->toClassName($outputTarget));
+        // The runtime unit class and a modeled class can share a short
+        // name, so the second of the two gets an alias.
+        $inputClass = $writer->addImportReference(
+            $this->symbolProvider->toClassName($inputTarget),
+            $this->symbolProvider->toShortClassName($inputTarget) . 'Shape',
+            [$className]
+        );
+        $outputClass = $writer->addImportReference(
+            $this->symbolProvider->toClassName($outputTarget),
+            $this->symbolProvider->toShortClassName($outputTarget) . 'Shape',
+            [$className]
+        );
 
         // Resolve service and operation error classes.
         $serviceId = $this->resolveServiceIdForOperation($shapeId);

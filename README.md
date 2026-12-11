@@ -74,6 +74,8 @@ delegate to `ArrayShapeSerializer`.
 
 Both options accept a comma-separated list containing `input`, `output`,
 `error`, or `shape`. Use `all` to select every structure category.
+The options do not apply to `Smithy\Core\Unit`, the shared class of
+`smithy.api#Unit`: it always has both traits.
 
 The equivalent JSON settings are:
 

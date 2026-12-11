@@ -186,11 +186,21 @@ final class ClientGenerator
 
         // Import each operation's Operation / Request / Response classes
         // exactly once (multiple operations may share a common Input /
-        // Output type in future models, so key by FQCN).
-        foreach ($operations as $op) {
+        // Output type in future models, so key by FQCN). The runtime unit
+        // class and a modeled class can share a short name, so the second
+        // of the two gets an alias.
+        foreach ($operations as &$op) {
             $writer->addImport($op['operationFqcn']);
-            $writer->addImport($op['inputFqcn']);
-            $writer->addImport($op['outputFqcn']);
+            $op['inputShort'] = $writer->addImportReference(
+                $op['inputFqcn'],
+                $op['inputShort'] . 'Shape',
+                [$className, $interfaceName]
+            );
+            $op['outputShort'] = $writer->addImportReference(
+                $op['outputFqcn'],
+                $op['outputShort'] . 'Shape',
+                [$className, $interfaceName]
+            );
             if ($op['paginated']) {
                 $writer->addImport(self::PAGINATOR);
             }
@@ -200,6 +210,7 @@ final class ClientGenerator
                 $writer->addImport(self::WAITER_RESULT);
             }
         }
+        unset($op);
 
         $documentation = $this->model->getTrait(
             $serviceShapeId,

@@ -305,11 +305,6 @@ final class CodeGenerator
             );
         }
 
-        // Generate Unit class if any operation references smithy.api#Unit
-        if ($projection->usesUnit) {
-            $generatedFiles[] = $this->generateUnit();
-        }
-
         $generatedFiles[] = $this->schemasGenerator->generate(
             $serviceClosure
         );
@@ -432,30 +427,35 @@ final class CodeGenerator
             }
         }
 
-        if (self::modelHasUnitReference($model)) {
-            $this->validateGeneratedClassSymbol(
-                $symbolProvider,
-                'smithy.api#Unit',
-                $settings->resolveNamespace(ShapeCategory::Shape)
-            );
-        }
+        $this->validateUnitSymbol($symbolProvider);
     }
 
-    private static function modelHasUnitReference(SmithyModel $model): bool
+    /**
+     * No client generates a class for the unit type, so generated code
+     * must name the runtime class.
+     */
+    private function validateUnitSymbol(
+        PhpSymbolProviderInterface $symbolProvider
+    ): void
     {
-        foreach ($model->getOperationShapes() as $shape) {
-            $inputTarget = $shape['input']['target'] ?? null;
-            $outputTarget = $shape['output']['target'] ?? null;
-            if ($inputTarget === null
-                || $outputTarget === null
-                || $inputTarget === 'smithy.api#Unit'
-                || $outputTarget === 'smithy.api#Unit'
-            ) {
-                return true;
-            }
+        $unitClass = PhpSymbolProvider::UNIT_CLASS;
+        $actualClass = \ltrim(
+            $symbolProvider->toClassName(PhpSymbolProvider::UNIT_SHAPE_ID),
+            '\\'
+        );
+        $shortName = $symbolProvider->toShortClassName(
+            PhpSymbolProvider::UNIT_SHAPE_ID
+        );
+        if ($actualClass !== $unitClass || $shortName !== 'Unit') {
+            throw new \LogicException(
+                'Codegen integration moved ' . PhpSymbolProvider::UNIT_SHAPE_ID
+                    . " away from the runtime class {$unitClass}: "
+                    . "{$actualClass} (short name {$shortName}). Map "
+                    . PhpSymbolProvider::UNIT_SHAPE_ID
+                    . " to {$unitClass} with the short name Unit: "
+                    . 'generated code has no Unit class.'
+            );
         }
-
-        return false;
     }
 
     private function validateGeneratedClassSymbol(
@@ -540,139 +540,6 @@ final class CodeGenerator
             }
             $paths[$key] = true;
         }
-    }
-
-    /**
-     * Generate the Unit class (empty input/output structure for smithy.api#Unit).
-     */
-    private function generateUnit(): GeneratedFile
-    {
-        $category = ShapeCategory::Shape;
-        $namespace = $this->settings->resolveNamespace($category);
-        $outputDir = $this->settings->resolveOutputDir($category);
-        $className = $this->symbolProvider->toShortClassName(
-            'smithy.api#Unit'
-        );
-
-        $writer = new Writer\PhpCodeWriter($namespace);
-        $writer->addImport('Smithy\\Core\\Serde\\Schema');
-        $writer->addImport('Smithy\\Core\\Serde\\SerializableStructInterface');
-        $writer->addImport('Smithy\\Core\\Serde\\ShapeSerializerInterface');
-        $writer->addImport('Smithy\\Core\\Shape\\ShapeType');
-        $writer->addImport('Smithy\\Core\\Shape\\FromMembersTrait');
-
-        $withArrayAccess = $this->settings->shouldGenerateArrayAccess(
-            $category
-        );
-        $readonlyArrayAccessTrait = $withArrayAccess
-            ? $writer->addImportReference(
-                'Smithy\\Core\\Shape\\ReadonlyArrayAccessTrait',
-                'SmithyReadonlyArrayAccessTrait',
-                [$className]
-            )
-            : null;
-        $arraySerializableTrait =
-            $this->settings->shouldGenerateArraySerialization($category)
-                ? $writer->addImportReference(
-                    'Smithy\\Core\\Shape\\ArraySerializableTrait',
-                    'SmithyArraySerializableTrait',
-                    [$className]
-                )
-                : null;
-
-        $interfaces = ['SerializableStructInterface'];
-        if ($withArrayAccess) {
-            $interfaces[] = '\\ArrayAccess';
-        }
-
-        $writer->writeDocBlock(
-            ['The Unit type represents an empty input/output shape.']
-        );
-        $writer->writeClassDeclaration(
-            "final class {$className}",
-            $interfaces
-        );
-        $writer->openBlock('{');
-
-        if ($readonlyArrayAccessTrait !== null) {
-            $writer->writeLine("use {$readonlyArrayAccessTrait};");
-        }
-        if ($arraySerializableTrait !== null) {
-            $writer->writeLine("use {$arraySerializableTrait};");
-        }
-
-        // fromMembers() comes from FromMembersTrait, shared with all
-        // generated struct shapes. Unit inherits the same deserialization
-        // sink even though its member list is empty.
-        $writer->writeLine('use FromMembersTrait;');
-        $writer->writeLine();
-
-        $writer->writeLine('/** @var Schema|null */');
-
-        $writer->writeLine('private static ?Schema $__schema = null;');
-        $writer->writeLine();
-        $writer->writeLine('public function __construct() {}');
-        $writer->writeLine();
-
-        $writer->writeDocBlock(['Get the shape schema.']);
-        $writer->writeLine('public static function schema(): Schema');
-        $writer->openBlock('{');
-        $writer->writeLine("return self::\$__schema ??= new Schema(");
-        $writer->pushIndent();
-        $writer->writeLine("id: 'smithy.api#Unit',");
-        $writer->writeLine('type: ShapeType::Structure,');
-        $writer->writeLine('members: [],');
-        $writer->popIndent();
-        $writer->writeLine(');');
-        $writer->closeBlock();
-        $writer->writeLine();
-
-        $writer->writeDocBlock(['Get the shape schema for this instance.']);
-        $writer->writeLine('public function getSchema(): Schema');
-        $writer->openBlock('{');
-        $writer->writeLine('return self::schema();');
-        $writer->closeBlock();
-        $writer->writeLine();
-
-        $writer->writeDocBlock([
-            'Serialize the shape to the desired wire format.',
-            '',
-            '@return void'
-        ]);
-        $writer->writeLine(
-            'public function serialize(ShapeSerializerInterface $serializer, '
-            . 'int $idx): void'
-        );
-        $writer->openBlock('{');
-        $writer->writeLine(
-            '$serializer->serializeStruct(self::schema(), $this, $idx);'
-        );
-        $writer->closeBlock();
-        $writer->writeLine();
-
-        $writer->writeDocBlock([
-            'Serialize the shape members to the desired wire format.',
-            '',
-            '@return void'
-        ]);
-        $writer->writeLine(
-            'public function serializeMembers('
-            . 'ShapeSerializerInterface $serializer): void {}'
-        );
-        $writer->writeLine();
-
-        $writer->writeDocBlock(['Get a modeled member value.']);
-        $writer->writeLine('public function getMemberValue(Schema $member): mixed');
-        $writer->openBlock('{');
-        $writer->writeLine('return null;');
-        $writer->closeBlock();
-
-        $writer->closeBlock();
-
-        return new GeneratedFile(
-            path: $outputDir . DIRECTORY_SEPARATOR . $className . '.php',
-            content: $writer->toFileContent()
-        );
     }
 
     /**

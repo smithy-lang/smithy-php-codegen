@@ -29,8 +29,7 @@ final readonly class ServiceProjection
         public array $operationIds,
         public array $shapeIds,
         public bool $trimmed,
-        public bool $hasErrors,
-        public bool $usesUnit
+        public bool $hasErrors
     ) {}
 
     /**
@@ -79,12 +78,7 @@ final readonly class ServiceProjection
                 operationIds: [],
                 shapeIds: $shapeIds,
                 trimmed: false,
-                hasErrors: self::containsErrors($model, $shapeIds),
-                usesUnit: self::projectionUsesUnit(
-                    $model,
-                    \array_keys($model->getOperationShapes()),
-                    $shapeIds
-                )
+                hasErrors: self::containsErrors($model, $shapeIds)
             );
         }
 
@@ -106,12 +100,7 @@ final readonly class ServiceProjection
             operationIds: $operationIds,
             shapeIds: $shapeIds,
             trimmed: $operationSet !== null,
-            hasErrors: self::containsErrors($model, $shapeIds),
-            usesUnit: self::projectionUsesUnit(
-                $model,
-                $operationIds,
-                $shapeIds
-            )
+            hasErrors: self::containsErrors($model, $shapeIds)
         );
     }
 
@@ -311,83 +300,5 @@ final readonly class ServiceProjection
         }
 
         return $closure;
-    }
-
-    /**
-     * @param list<string> $operationIds
-     * @param array<string, true> $shapeIds
-     */
-    private static function projectionUsesUnit(
-        SmithyModel $model,
-        array $operationIds,
-        array $shapeIds
-    ): bool
-    {
-        if (self::operationsUseUnit($model, $operationIds)) {
-            return true;
-        }
-
-        foreach ($shapeIds as $shapeId => $_) {
-            $shape = $model->getShape($shapeId);
-            if ($shape !== null && self::shapeUsesUnit($shape)) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * @param array<string, mixed> $shape
-     */
-    private static function shapeUsesUnit(array $shape): bool
-    {
-        $type = $shape['type'] ?? null;
-        if ($type === 'structure' || $type === 'union') {
-            foreach ($shape['members'] ?? [] as $member) {
-                if (($member['target'] ?? null) === 'smithy.api#Unit') {
-                    return true;
-                }
-            }
-        } elseif ($type === 'list') {
-            return ($shape['member']['target'] ?? null)
-                === 'smithy.api#Unit';
-        } elseif ($type === 'map') {
-            return ($shape['key']['target'] ?? null) === 'smithy.api#Unit'
-                || ($shape['value']['target'] ?? null)
-                    === 'smithy.api#Unit';
-        }
-
-        return false;
-    }
-
-    /**
-     * @param list<string> $operationIds
-     */
-    private static function operationsUseUnit(
-        SmithyModel $model,
-        array $operationIds
-    ): bool
-    {
-        foreach ($operationIds as $operationId) {
-            $operation = $model->getShape($operationId);
-            if ($operation === null
-                || ($operation['type'] ?? null) !== 'operation'
-            ) {
-                continue;
-            }
-
-            $input = $operation['input']['target'] ?? null;
-            $output = $operation['output']['target'] ?? null;
-            if ($input === null
-                || $output === null
-                || $input === 'smithy.api#Unit'
-                || $output === 'smithy.api#Unit'
-            ) {
-                return true;
-            }
-        }
-
-        return false;
     }
 }

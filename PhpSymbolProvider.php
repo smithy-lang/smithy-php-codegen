@@ -74,6 +74,16 @@ final class PhpSymbolProvider implements PhpSymbolProviderInterface
     ];
 
     /**
+     * Shape ID of the Smithy unit type.
+     */
+    public const UNIT_SHAPE_ID = 'smithy.api#Unit';
+
+    /**
+     * Runtime class that every generated client uses for the unit type.
+     */
+    public const UNIT_CLASS = 'Smithy\\Core\\Unit';
+
+    /**
      * Disambiguation map: shape ID -> resolved short PHP class name.
      *
      * Smithy shape IDs are namespaced (`com.example#Foo`), but PHP doesn't
@@ -151,6 +161,11 @@ final class PhpSymbolProvider implements PhpSymbolProviderInterface
         $reservedLookup = \array_flip(self::RESERVED_CLASS_NAMES);
         $candidate = [];
         foreach (\array_keys($this->model->getShapes()) as $shapeId) {
+            // The unit type has a runtime class, so a model that lists it
+            // must not take the bare name from a modeled shape.
+            if ($shapeId === self::UNIT_SHAPE_ID) {
+                continue;
+            }
             $bare = SmithyModel::getShapeName($shapeId);
             $candidate[$shapeId] = isset($reservedLookup[\strtolower($bare)])
                     && $this->servicePrefix !== ''
@@ -295,18 +310,10 @@ final class PhpSymbolProvider implements PhpSymbolProviderInterface
      */
     public function toClassName(string $shapeId): string
     {
-        // `smithy.api#Unit` is the one prelude shape codegen actually
-        // emits (see CodeGenerator::generateUnit). It's used as both an
-        // input and output by different operations in the same service,
-        // so category-driven placement would resolve to `Input\Unit` in
-        // one caller and `Output\Unit` in another - but the file lands
-        // in the shape namespace exactly once. Force the shape category
-        // for this ID so every caller imports the same class.
-        if ($shapeId === 'smithy.api#Unit') {
-            $namespace = $this->settings->resolveNamespace(
-                ShapeCategory::Shape
-            );
-            return $namespace . '\\Unit';
+        // Every client shares the runtime class for the unit type, so no
+        // client generates a class that a modeled shape could clash with.
+        if ($shapeId === self::UNIT_SHAPE_ID) {
+            return self::UNIT_CLASS;
         }
 
         $shapeName = $this->toShortClassName($shapeId);
@@ -322,7 +329,8 @@ final class PhpSymbolProvider implements PhpSymbolProviderInterface
      * Returns the disambiguated short name from {@see $shortNameMap} when
      * the shape participates in a name collision, otherwise the bare
      * shape name. Always returns the bare name for shape IDs the model
-     * doesn't carry (a defensive fallback).
+     * doesn't carry (a defensive fallback). The unit type is never in the
+     * map, so it gets `Unit`, the short name of its runtime class.
      *
      * Error shapes always land here with an `Exception` suffix, because
      * PHP convention treats `class Foo extends \Throwable` code as

@@ -12,7 +12,9 @@ namespace Smithy\Codegen\Generator;
 use Smithy\Codegen\CodegenSettings;
 use Smithy\Codegen\Model\SensitiveShapeDetector;
 use Smithy\Codegen\Model\SmithyModel;
+use Smithy\Codegen\PhpSymbolProvider;
 use Smithy\Codegen\PhpSymbolProviderInterface;
+use Smithy\Codegen\PhpType;
 use Smithy\Codegen\Writer\PhpCodeWriter;
 
 /**
@@ -48,6 +50,13 @@ final class UnionGenerator
 
     /** @var array<string, array<string, array{factory: string, class: string}>>|null */
     private ?array $variantNames = null;
+
+    /**
+     * Names that the union base class file uses for its member classes.
+     *
+     * @var array<string, string>
+     */
+    private array $memberClassReferences = [];
 
     /**
      * @internal
@@ -134,14 +143,33 @@ final class UnionGenerator
         $writer->addImport('Smithy\\Core\\Shape\\ShapeType');
 
         // Register modeled member imports first. A member type may have the
-        // short name `Schema`, and the model class keeps that name.
+        // short name `Schema`, and the model class keeps that name. The
+        // runtime unit class and a modeled class can share a short name, so
+        // the second of the two gets an alias. No import takes the name of
+        // a class that this file declares or names.
+        $fileClassNames = [
+            $className,
+            ...\array_column($variantNames, 'class'),
+            $className . 'Unknown'
+        ];
+        $this->memberClassReferences = [];
         foreach ($this->model->getMembers($shapeId) as $memberName => $_) {
             $phpType = $this->symbolProvider->toMemberType(
                 $shapeId,
                 $memberName
             );
             if ($phpType->requiresImport() && $phpType->fqcn !== null) {
-                $writer->addImport($phpType->fqcn);
+                $fqcn = \ltrim($phpType->fqcn, '\\');
+                $this->memberClassReferences[$fqcn] =
+                    $writer->addImportReference(
+                        $fqcn,
+                        $this->shortName($fqcn) . 'Shape',
+                        $this->namesOfOtherClasses(
+                            $namespace,
+                            $fqcn,
+                            $fileClassNames
+                        )
+                    );
             }
         }
         $schemaClass = $writer->addImportReference(
@@ -293,9 +321,30 @@ final class UnionGenerator
         $phpType = $this->symbolProvider->toMemberType($shapeId, $memberName);
         $writer = new PhpCodeWriter($namespace);
 
-        // Add import for the value type if needed
+        // Import the value type under a name that neither this class nor
+        // the base class takes.
+        $typeHint = $phpType->typeHint;
+        $docType = $phpType->docType;
         if ($phpType->requiresImport() && $phpType->fqcn !== null) {
-            $writer->addImport($phpType->fqcn);
+            $fqcn = \ltrim($phpType->fqcn, '\\');
+            $shortName = $this->shortName($fqcn);
+            $reference = $writer->addImportReference(
+                $fqcn,
+                $shortName . 'Shape',
+                $this->namesOfOtherClasses(
+                    $namespace,
+                    $fqcn,
+                    [$variantClassName, $baseClassName]
+                )
+            );
+            $typeHint = $this->withClassReference(
+                $typeHint,
+                $shortName,
+                $reference
+            );
+            $docType = $docType === null
+                ? null
+                : $this->withClassReference($docType, $shortName, $reference);
         }
 
         // Doc comment
@@ -310,15 +359,14 @@ final class UnionGenerator
             "final readonly class {$variantClassName} extends {$baseClassName}"
         );
         $writer->openBlock('{');
-        $valueDocType = $phpType->docType !== null
-            && $phpType->docType !== $phpType->typeHint
-            ? $phpType->docType
+        $valueDocType = $docType !== null && $docType !== $typeHint
+            ? $docType
             : null;
         if ($valueDocType !== null) {
             $writer->writeDocBlock(["@param {$valueDocType} \$value"]);
         }
         $writer->writeLine(
-            "public function __construct(public {$phpType->typeHint} \$value) {}"
+            "public function __construct(public {$typeHint} \$value) {}"
         );
         $writer->writeLine();
         $writer->writeLine('public function getMemberIndex(): int');
@@ -334,7 +382,7 @@ final class UnionGenerator
         if ($valueDocType !== null) {
             $writer->writeDocBlock(["@return {$valueDocType}"]);
         }
-        $writer->writeLine("public function value(): {$phpType->typeHint}");
+        $writer->writeLine("public function value(): {$typeHint}");
         $writer->openBlock('{');
         $writer->writeLine('return $this->value;');
         $writer->closeBlock();
@@ -423,23 +471,24 @@ final class UnionGenerator
             );
             $factoryName = $variantNames[$memberName]['factory'];
             $variantClassName = $variantNames[$memberName]['class'];
-
-            // Add import if needed
-            if ($phpType->requiresImport() && $phpType->fqcn !== null) {
-                $writer->addImport($phpType->fqcn);
-            }
+            // generateBaseClass() imported the member class.
+            $typeHint = $this->withMemberClassReference(
+                $phpType,
+                $phpType->typeHint
+            );
+            $docType = $phpType->docType === null
+                ? null
+                : $this->withMemberClassReference($phpType, $phpType->docType);
 
             // Write documentation
             $traits = $memberDef['traits'] ?? [];
             $memberDoc = $traits['smithy.api#documentation'] ?? null;
             $docLines = $memberDoc !== null ? [(string) $memberDoc] : [];
-            if ($phpType->docType !== null
-                && $phpType->docType !== $phpType->typeHint
-            ) {
+            if ($docType !== null && $docType !== $typeHint) {
                 if ($docLines !== []) {
                     $docLines[] = '';
                 }
-                $docLines[] = "@param {$phpType->docType} \$value";
+                $docLines[] = "@param {$docType} \$value";
             }
             if ($docLines !== []) {
                 $writer->writeDocBlock($docLines);
@@ -447,7 +496,7 @@ final class UnionGenerator
 
             $writer->writeLine(
                 "public static function {$factoryName}("
-                . "{$phpType->typeHint} \$value): self"
+                . "{$typeHint} \$value): self"
             );
             $writer->openBlock('{');
             $writer->writeLine("return new {$variantClassName}(\$value);");
@@ -627,7 +676,7 @@ final class UnionGenerator
             : null;
 
         if ($targetType === 'structure' || $targetType === 'union') {
-            $targetClass = $this->symbolProvider->toShortClassName($targetId);
+            $targetClass = $this->memberClassReference($targetId);
             $value = "\$value instanceof {$targetClass}"
                 . " ? \$value"
                 . " : ArrayShapeSerializer::fromArray("
@@ -653,7 +702,7 @@ final class UnionGenerator
         }
 
         if ($targetType === 'enum' || $targetType === 'intEnum') {
-            $targetClass = $this->symbolProvider->toShortClassName($targetId);
+            $targetClass = $this->memberClassReference($targetId);
             $value = "\$value instanceof {$targetClass}"
                 . " ? \$value"
                 . " : {$targetClass}::fromValue(\$value)";
@@ -662,6 +711,89 @@ final class UnionGenerator
         }
 
         return "new {$variantClass}(\$value)";
+    }
+
+    /**
+     * Name that the union base class file uses for the class of a target.
+     */
+    private function memberClassReference(string $targetId): string
+    {
+        $fqcn = \ltrim($this->symbolProvider->toClassName($targetId), '\\');
+
+        return $this->memberClassReferences[$fqcn]
+            ?? $this->symbolProvider->toShortClassName($targetId);
+    }
+
+    /**
+     * Put the name from {@see $memberClassReferences} into a type text.
+     */
+    private function withMemberClassReference(
+        PhpType $phpType,
+        string $type
+    ): string
+    {
+        if ($phpType->fqcn === null) {
+            return $type;
+        }
+        $fqcn = \ltrim($phpType->fqcn, '\\');
+        $shortName = $this->shortName($fqcn);
+
+        return $this->withClassReference(
+            $type,
+            $shortName,
+            $this->memberClassReferences[$fqcn] ?? $shortName
+        );
+    }
+
+    /**
+     * Put the name that a file uses for a class into a type text that
+     * names the class by its short name.
+     */
+    private function withClassReference(
+        string $type,
+        string $shortName,
+        string $reference
+    ): string
+    {
+        if ($reference === $shortName) {
+            return $type;
+        }
+
+        return (string) \preg_replace(
+            '/(?<![\w\\\\])' . \preg_quote($shortName, '/') . '(?![\w\\\\])/',
+            $reference,
+            $type
+        );
+    }
+
+    /**
+     * Return the class names of a union file that an import of `$fqcn`
+     * must not take. A name of `$fqcn` itself is no clash, so a member
+     * that targets its own union keeps its plain name.
+     *
+     * @param list<string> $classNames classes in `$namespace`
+     * @return list<string>
+     */
+    private function namesOfOtherClasses(
+        string $namespace,
+        string $fqcn,
+        array $classNames
+    ): array
+    {
+        return \array_values(\array_filter(
+            $classNames,
+            static fn(string $name): bool => \strcasecmp(
+                \ltrim($namespace . '\\' . $name, '\\'),
+                $fqcn
+            ) !== 0
+        ));
+    }
+
+    private function shortName(string $fqcn): string
+    {
+        $position = \strrpos($fqcn, '\\');
+
+        return $position === false ? $fqcn : \substr($fqcn, $position + 1);
     }
 
     /** @return array<string, array{factory: string, class: string}> */
@@ -676,8 +808,10 @@ final class UnionGenerator
      * the same whichever union is generated first.
      *
      * A variant class name avoids every structure, enum and union class
-     * name, every union's `Unknown` variant, and every variant named
-     * before it. On a clash it gains a `Variant` suffix until it is free.
+     * name, the short name of the runtime unit class (a union file can
+     * import that class), every union's `Unknown` variant, and every
+     * variant named before it. On a clash it gains a `Variant` suffix
+     * until it is free.
      *
      * @return array<string, array<string, array{factory: string, class: string}>>
      */
@@ -691,6 +825,10 @@ final class UnionGenerator
         \sort($unionIds);
 
         $usedClassNames = $this->shapeClassNames();
+        $unitName = $this->symbolProvider->toShortClassName(
+            PhpSymbolProvider::UNIT_SHAPE_ID
+        );
+        $usedClassNames[\strtolower($unitName)] = true;
         foreach ($unionIds as $unionId) {
             $name = $this->symbolProvider->toShortClassName($unionId) . 'Unknown';
             $usedClassNames[\strtolower($name)] = true;
