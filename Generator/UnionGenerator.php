@@ -153,14 +153,27 @@ final class UnionGenerator
             $className . 'Unknown'
         ];
         $this->memberClassReferences = [];
-        foreach ($this->model->getMembers($shapeId) as $memberName => $_) {
+        foreach ($this->model->getMembers($shapeId) as $memberName => $member) {
             $phpType = $this->symbolProvider->toMemberType(
                 $shapeId,
                 $memberName
             );
+            $fqcns = [];
             if ($phpType->requiresImport() && $phpType->fqcn !== null) {
-                $fqcn = \ltrim($phpType->fqcn, '\\');
-                $this->memberClassReferences[$fqcn] =
+                $fqcns[] = \ltrim($phpType->fqcn, '\\');
+            }
+            // create() builds the structures and unions in a list or map.
+            $elementId = $this->collectionElementTarget(
+                $member['target'] ?? null
+            );
+            if ($elementId !== null) {
+                $fqcns[] = \ltrim(
+                    $this->symbolProvider->toClassName($elementId),
+                    '\\'
+                );
+            }
+            foreach ($fqcns as $fqcn) {
+                $this->memberClassReferences[$fqcn] ??=
                     $writer->addImportReference(
                         $fqcn,
                         $this->shortName($fqcn) . 'Shape',
@@ -177,18 +190,29 @@ final class UnionGenerator
             'SmithySchema',
             [$className, ...\array_column($variantNames, 'class')]
         );
+        // A member class can have the short name of the service-level
+        // `Schemas` class too, so that class is also registered after the
+        // member classes.
+        $schemasClass = $writer->addImportReference(
+            $this->settings->namespace . '\\Schemas',
+            'ServiceSchemas',
+            $fileClassNames
+        );
 
         $withSensitiveStringable =
             $this->sensitiveShapeDetector->containsSensitiveData($shapeId);
         $jsonSerializable = null;
+        $sensitiveStringableTrait = null;
         if ($withSensitiveStringable) {
             $jsonSerializable = $writer->addImportReference(
                 'JsonSerializable',
                 'PhpJsonSerializable',
                 [$className, ...\array_column($variantNames, 'class')]
             );
-            $writer->addImport(
-                'Smithy\\Core\\Shape\\SensitiveStringableTrait'
+            $sensitiveStringableTrait = $writer->addImportReference(
+                'Smithy\\Core\\Shape\\SensitiveStringableTrait',
+                'SmithySensitiveStringableTrait',
+                $fileClassNames
             );
         }
 
@@ -217,8 +241,8 @@ final class UnionGenerator
         );
         $writer->openBlock('{');
 
-        if ($withSensitiveStringable) {
-            $writer->writeLine('use SensitiveStringableTrait;');
+        if ($sensitiveStringableTrait !== null) {
+            $writer->writeLine("use {$sensitiveStringableTrait};");
             $writer->writeLine();
         }
 
@@ -274,7 +298,12 @@ final class UnionGenerator
         );
 
         // schema() method
-        $this->writeSchemaMethod($writer, $shapeId, $schemaClass);
+        $this->writeSchemaMethod(
+            $writer,
+            $shapeId,
+            $schemaClass,
+            $schemasClass
+        );
         $writer->writeLine();
 
         // create() method for internal deserialization
@@ -528,28 +557,25 @@ final class UnionGenerator
      * to every property including statics, which the engine rejects at
      * declare time ("Static property ... cannot be readonly").
      *
+     * `$schemasClass` is the name under which the file imports the
+     * service-level `Schemas` class.
+     *
      * @return void
      */
     private function writeSchemaMethod(
         PhpCodeWriter $writer,
         string $shapeId,
-        string $schemaClass
+        string $schemaClass,
+        string $schemasClass
     ): void
     {
         $className = $this->symbolProvider->toShortClassName($shapeId);
         $methodName = lcfirst($className);
 
-        // Register the service-level `Schemas` class so the emitted proxy
-        // body resolves to the correct FQCN under whatever namespace the
-        // codegen settings target. Matches
-        // `StructureGenerator::writeSchemaMethod`.
-        $schemasNamespace = $this->settings->namespace . '\\Schemas';
-        $writer->addImport($schemasNamespace);
-
         $writer->writeDocBlock(['Get the shape schema.']);
         $writer->writeLine("public static function schema(): {$schemaClass}");
         $writer->openBlock('{');
-        $writer->writeLine("return Schemas::{$methodName}();");
+        $writer->writeLine("return {$schemasClass}::{$methodName}();");
         $writer->closeBlock();
         $writer->writeLine();
 
@@ -685,6 +711,17 @@ final class UnionGenerator
             return "new {$variantClass}({$value})";
         }
 
+        if ($targetType === 'list' || $targetType === 'map') {
+            $value = $this->collectionConstructionExpression(
+                $targetId,
+                '$value',
+                1
+            );
+            if ($value !== null) {
+                return "new {$variantClass}({$value})";
+            }
+        }
+
         if ($targetType === 'boolean') {
             return "new {$variantClass}((bool) \$value)";
         }
@@ -711,6 +748,95 @@ final class UnionGenerator
         }
 
         return "new {$variantClass}(\$value)";
+    }
+
+    /**
+     * Build the expression that turns each array element of a list or map
+     * into its structure or union, at each depth, as
+     * `ArrayShapeSerializer::fromArray()` does for the same data. A list
+     * keeps no keys. An element that is not an array, such as an object or
+     * a null of a sparse list, stays as it is. Returns null when the
+     * elements hold no structure or union.
+     */
+    private function collectionConstructionExpression(
+        ?string $targetId,
+        string $variable,
+        int $depth
+    ): ?string
+    {
+        if ($targetId === null) {
+            return null;
+        }
+
+        $targetType = $this->model->getShapeType($targetId);
+        if ($targetType === 'structure' || $targetType === 'union') {
+            $targetClass = $this->memberClassReference($targetId);
+
+            return "\\is_array({$variable})"
+                . " ? ArrayShapeSerializer::fromArray("
+                . "{$targetClass}::class, {$variable})"
+                . " : {$variable}";
+        }
+
+        if ($targetType !== 'list' && $targetType !== 'map') {
+            return null;
+        }
+
+        $element = "\$v{$depth}";
+        $elementExpression = $this->collectionConstructionExpression(
+            $this->collectionMemberTarget($targetId),
+            $element,
+            $depth + 1
+        );
+        if ($elementExpression === null) {
+            return null;
+        }
+
+        $map = "\\array_map(static fn(mixed {$element}): mixed => "
+            . "{$elementExpression}, {$variable})";
+        if ($targetType === 'list') {
+            $map = "\\array_values({$map})";
+        }
+
+        return "\\is_array({$variable}) ? {$map} : {$variable}";
+    }
+
+    /**
+     * Return the structure or union at the end of a list or map target,
+     * through nested lists and maps, or null when there is none.
+     */
+    private function collectionElementTarget(?string $targetId): ?string
+    {
+        $type = $targetId === null
+            ? null
+            : $this->model->getShapeType($targetId);
+        if ($type !== 'list' && $type !== 'map') {
+            return null;
+        }
+
+        $elementId = $this->collectionMemberTarget($targetId);
+        $elementType = $elementId === null
+            ? null
+            : $this->model->getShapeType($elementId);
+        if ($elementType === 'structure' || $elementType === 'union') {
+            return $elementId;
+        }
+
+        return $this->collectionElementTarget($elementId);
+    }
+
+    /**
+     * Return the target of the member of a list or of the value of a map.
+     */
+    private function collectionMemberTarget(string $targetId): ?string
+    {
+        $shape = $this->model->getShape($targetId);
+        $key = $this->model->getShapeType($targetId) === 'list'
+            ? 'member'
+            : 'value';
+        $target = $shape[$key]['target'] ?? null;
+
+        return \is_string($target) ? $target : null;
     }
 
     /**
