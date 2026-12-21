@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.0-RC.11 - 2026-12-21
+
+### Bug fixes
+
+- Keep an error's own class name when the name with the Exception suffix is taken.
+- Build list and map variants in union create(). Alias the Schemas and SensitiveStringableTrait imports of a generated union file as ServiceSchemas and SmithySensitiveStringableTrait when a class in the file has that name.
+
 ## 0.1.0-RC.9 - 2026-12-12
 
 ### Breaking changes
