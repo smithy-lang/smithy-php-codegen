@@ -94,7 +94,8 @@ final class PhpSymbolProvider implements PhpSymbolProviderInterface
      *
      * The map is built once at construction so every call site sees a
      * stable result, and so the disambiguation is deterministic across
-     * regenerations.
+     * regenerations. An error shape gets its `Exception` suffix here, unless
+     * the name with the suffix is taken (see {@see applyErrorSuffix()}).
      *
      * @var array<string, string>
      */
@@ -198,7 +199,81 @@ final class PhpSymbolProvider implements PhpSymbolProviderInterface
             }
         }
 
+        return $this->applyErrorSuffix($resolved);
+    }
+
+    /**
+     * Give each error shape that lacks it the `Exception` suffix, when the
+     * name with the suffix is free.
+     *
+     * The class name of a structure, enum or union also names its
+     * property in the schema registry, and PHP class names ignore case.
+     * So an error keeps its name without the suffix when the name with
+     * the suffix is the class name of another structure, enum or union
+     * that this client generates (an error `Foo` beside a shape
+     * `FooException`). A shape that the client does not generate has no
+     * class and no registry property, so it does not count, and the error
+     * gets the suffix. A mixin gets no class and does not count.
+     *
+     * @param array<string, string> $resolved
+     * @return array<string, string>
+     */
+    private function applyErrorSuffix(array $resolved): array
+    {
+        $generated = $this->resolveGeneratedShapeIds();
+        $suffixed = [];
+        $taken = [];
+        $shapes = $this->model->getStructureShapes()
+            + $this->model->getEnumShapes()
+            + $this->model->getUnionShapes();
+        foreach ($shapes as $shapeId => $shape) {
+            // The unit type has a runtime class, so the map has no name
+            // for it.
+            if (!isset($resolved[$shapeId])) {
+                continue;
+            }
+            $name = $resolved[$shapeId];
+            if ($this->model->categorizeShape($shapeId) === ShapeCategory::Error
+                && !\str_ends_with($name, 'Exception')
+            ) {
+                $suffixed[$shapeId] = $name . 'Exception';
+            } elseif (!isset($shape['traits']['smithy.api#mixin'])
+                && ($generated === null || isset($generated[$shapeId]))
+            ) {
+                $taken[\strtolower($name)] = true;
+            }
+        }
+
+        foreach ($suffixed as $shapeId => $name) {
+            if (!isset($taken[\strtolower($name)])) {
+                $resolved[$shapeId] = $name;
+            }
+        }
+
         return $resolved;
+    }
+
+    /**
+     * Shape IDs that the client generates: the closure that
+     * {@see CodeGenerator::generate()} emits for the configured operation
+     * set.
+     *
+     * Returns null when the model or the operation set cannot be projected.
+     * Generation rejects such a model with the projection's own message, so
+     * the provider must not throw first. Every shape then counts.
+     *
+     * @return array<string, true>|null
+     */
+    private function resolveGeneratedShapeIds(): ?array
+    {
+        try {
+            return ServiceProjection::fromModel(
+                $this->model,
+                $this->settings->operationSet
+            )->shapeIds;
+        } catch (\InvalidArgumentException) {
+            return null;
+        }
     }
 
     /**
@@ -332,7 +407,7 @@ final class PhpSymbolProvider implements PhpSymbolProviderInterface
      * doesn't carry (a defensive fallback). The unit type is never in the
      * map, so it gets `Unit`, the short name of its runtime class.
      *
-     * Error shapes always land here with an `Exception` suffix, because
+     * Error shapes land here with an `Exception` suffix, because
      * PHP convention treats `class Foo extends \Throwable` code as
      * ill-formed without it. Keeping the suffix rule in one place -
      * here, at the symbol provider - is critical: every downstream
@@ -345,22 +420,17 @@ final class PhpSymbolProvider implements PhpSymbolProviderInterface
      * `Class not found` when the error was thrown).
      *
      * Configured service exceptions that already carry the suffix are
-     * preserved.
+     * preserved. An error keeps its name without the suffix when the
+     * name with the suffix is the class name of another shape that the
+     * client generates (see {@see applyErrorSuffix()}).
      *
      * @param string $shapeId
      * @return string
      */
     public function toShortClassName(string $shapeId): string
     {
-        $name = $this->shortNameMap[$shapeId] ?? SmithyModel::getShapeName(
-            $shapeId
-        );
-        if ($this->model->categorizeShape($shapeId) === ShapeCategory::Error
-            && !\str_ends_with($name, 'Exception')
-        ) {
-            return $name . 'Exception';
-        }
-        return $name;
+        return $this->shortNameMap[$shapeId]
+            ?? SmithyModel::getShapeName($shapeId);
     }
 
     private function resolveListType(string $shapeId): PhpType
