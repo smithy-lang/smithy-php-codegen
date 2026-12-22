@@ -28,6 +28,7 @@ use Smithy\Codegen\Writer\PhpCodeWriter;
  *     outputFqcn: string,
  *     inputRequired: bool,
  *     paginated: bool,
+ *     itemPaginated: bool,
  *     waiters: array<string, array<string, mixed>>,
  *     documentation: ?string,
  * }
@@ -36,6 +37,10 @@ final class ClientGenerator
 {
     /** Shared paginator returned by generated paginated methods. */
     private const PAGINATOR = 'Smithy\\Client\\Pagination\\Paginator';
+
+    /** Paginator returned for operations that model items and a page size. */
+    private const ITEM_PAGINATOR =
+        'Smithy\\Client\\Pagination\\ItemPaginator';
 
     /** Strongly-typed collection of client plugins. */
     private const PLUGIN_COLLECTION =
@@ -202,7 +207,11 @@ final class ClientGenerator
                 [$className, $interfaceName]
             );
             if ($op['paginated']) {
-                $writer->addImport(self::PAGINATOR);
+                $writer->addImport(
+                    $op['itemPaginated']
+                        ? self::ITEM_PAGINATOR
+                        : self::PAGINATOR
+                );
             }
             if ($op['waiters'] !== []) {
                 $writer->addImport(self::WAITER_CONFIG);
@@ -329,7 +338,11 @@ final class ClientGenerator
         }
         foreach ($operations as $op) {
             if ($op['paginated']) {
-                $writer->addImport(self::PAGINATOR);
+                $writer->addImport(
+                    $op['itemPaginated']
+                        ? self::ITEM_PAGINATOR
+                        : self::PAGINATOR
+                );
             }
             if ($op['waiters'] !== []) {
                 $writer->addImport(self::WAITER_CONFIG);
@@ -486,7 +499,11 @@ final class ClientGenerator
     {
         $this->writePaginatedOperationDeclaration($writer, $op);
         $writer->openBlock('{');
-        $writer->writeLine('return $this->createPaginator(');
+        $writer->writeLine(
+            $op['itemPaginated']
+                ? 'return $this->createItemPaginator('
+                : 'return $this->createPaginator('
+        );
         $writer->pushIndent();
         $writer->writeLine("{$op['operationShort']}::instance(),");
         $writer->writeLine(
@@ -511,10 +528,11 @@ final class ClientGenerator
         string $suffix = ''
     ): void
     {
+        $paginator = $op['itemPaginated'] ? 'ItemPaginator' : 'Paginator';
         $writer->writeDocBlock([
             "Create a paginator for {@see self::{$op['methodName']}()}.",
             '',
-            "@return Paginator<{$op['outputShort']}>"
+            "@return {$paginator}<{$op['outputShort']}>"
         ]);
 
         $parameters = [
@@ -528,7 +546,7 @@ final class ClientGenerator
             $writer,
             $methodName,
             $parameters,
-            'Paginator',
+            $paginator,
             $suffix
         );
     }
@@ -889,6 +907,8 @@ final class ClientGenerator
             $waiters = $waitersByOperation[$opShapeId] ?? [];
             \ksort($waiters, SORT_STRING);
 
+            $pagination =
+                $this->model->getValidatedPaginationTrait($opShapeId);
             $ops[] = [
                 'methodName' => \lcfirst(SmithyModel::getShapeName($opShapeId)),
                 'operationShort' => $operationShort,
@@ -898,9 +918,10 @@ final class ClientGenerator
                 'outputShort' => $outputPhpType->typeHint,
                 'outputFqcn' => $outputPhpType->fqcn ?? '',
                 'inputRequired' => $inputRequired,
-                'paginated' =>
-                    $this->model->getValidatedPaginationTrait($opShapeId)
-                        !== null,
+                'paginated' => $pagination !== null,
+                'itemPaginated' => $pagination !== null
+                    && ($pagination['items'] ?? '') !== ''
+                    && ($pagination['pageSize'] ?? '') !== '',
                 'waiters' => $waiters,
                 'documentation' => isset(
                     $opShape['traits']['smithy.api#documentation']
