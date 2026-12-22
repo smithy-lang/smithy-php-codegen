@@ -31,6 +31,7 @@ use Smithy\Codegen\Writer\PhpCodeWriter;
  *     itemPaginated: bool,
  *     waiters: array<string, array<string, mixed>>,
  *     documentation: ?string,
+ *     throws: list<string>,
  * }
  */
 final class ClientGenerator
@@ -206,6 +207,11 @@ final class ClientGenerator
                 $op['outputShort'] . 'Shape',
                 [$className, $interfaceName]
             );
+            $op['throws'] = $this->importThrownClasses(
+                $writer,
+                $op['throws'],
+                [$className, $interfaceName]
+            );
             if ($op['paginated']) {
                 $writer->addImport(
                     $op['itemPaginated']
@@ -361,6 +367,11 @@ final class ClientGenerator
                 $op['outputShort'] . 'Shape',
                 [$interfaceName]
             );
+            $op['throws'] = $this->importThrownClasses(
+                $writer,
+                $op['throws'],
+                [$interfaceName]
+            );
         }
         unset($op);
         $baseInterface = $writer->addImportReference(
@@ -458,12 +469,15 @@ final class ClientGenerator
         // A doc block per method - Smithy `@documentation` on the
         // operation is the canonical description. drop it in verbatim
         // after light cleanup so IDEs surface it without any codegen
-        // decoration.
-        if ($op['documentation'] !== null) {
-            $writer->writeDocBlock(
-                [$this->cleanDocumentation($op['documentation'])]
-            );
+        // decoration. One `@throws` tag per modeled error follows, ending
+        // with the service exception.
+        $docLines = $op['documentation'] === null
+            ? []
+            : [$this->cleanDocumentation($op['documentation']), ''];
+        foreach ($op['throws'] as $thrown) {
+            $docLines[] = "@throws {$thrown}";
         }
+        $writer->writeDocBlock($docLines);
 
         // Compose the parameter text once so both the single-line
         // candidate and the multi-line fallback share the same rules
@@ -774,6 +788,7 @@ final class ClientGenerator
 
         $projection->requireService($serviceShapeId);
         $operations = $this->collectOperations(
+            $serviceShapeId,
             $projection->operationIds,
             $this->model->getValidatedServiceWaiters(
                 $serviceShapeId,
@@ -873,11 +888,13 @@ final class ClientGenerator
      * class, output class, and whether the input has a required
      * member.
      *
+     * @param string $serviceShapeId
      * @param list<string> $operationIds
      * @param array<string, array<string, array<string, mixed>>> $waitersByOperation
      * @return list<ClientOperation>
      */
     private function collectOperations(
+        string $serviceShapeId,
         array $operationIds,
         array $waitersByOperation
     ): array
@@ -923,6 +940,7 @@ final class ClientGenerator
                     && ($pagination['items'] ?? '') !== ''
                     && ($pagination['pageSize'] ?? '') !== '',
                 'waiters' => $waiters,
+                'throws' => $this->thrownClasses($serviceShapeId, $opShape),
                 'documentation' => isset(
                     $opShape['traits']['smithy.api#documentation']
                 )
@@ -932,6 +950,69 @@ final class ClientGenerator
         }
 
         return $ops;
+    }
+
+    /**
+     * Resolve the classes an operation method declares with `@throws`.
+     *
+     * The operation's modeled errors come first in model order, followed
+     * by the service-level errors, then the service exception class.
+     * Each class appears once.
+     *
+     * @param array<string, mixed> $opShape
+     *
+     * @return list<string>
+     */
+    private function thrownClasses(
+        string $serviceShapeId,
+        array $opShape
+    ): array
+    {
+        $service = $this->model->getShape($serviceShapeId);
+        $classes = [];
+        $errors = [
+            ...($opShape['errors'] ?? []),
+            ...($service['errors'] ?? [])
+        ];
+        foreach ($errors as $error) {
+            if (isset($error['target'])) {
+                $class = $this->symbolProvider->toClassName($error['target']);
+                $classes[$class] = $class;
+            }
+        }
+        $base = \ltrim(
+            $this->settings->resolveServiceExceptionClass(),
+            '\\'
+        );
+        $classes[$base] = $base;
+
+        return \array_values($classes);
+    }
+
+    /**
+     * Import thrown classes and return the names to write in the tags.
+     *
+     * @param list<string> $fqcns
+     * @param list<string> $reservedNames
+     *
+     * @return list<string>
+     */
+    private function importThrownClasses(
+        PhpCodeWriter $writer,
+        array $fqcns,
+        array $reservedNames
+    ): array
+    {
+        $names = [];
+        foreach ($fqcns as $fqcn) {
+            $names[] = $writer->addImportReference(
+                $fqcn,
+                $this->shortName($fqcn) . 'Error',
+                $reservedNames
+            );
+        }
+
+        return $names;
     }
 
     /**
