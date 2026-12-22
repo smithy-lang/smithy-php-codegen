@@ -1487,9 +1487,7 @@ final class StructureGenerator
     private function writeSerializeMethod(PhpCodeWriter $writer): void
     {
         $writer->writeDocBlock([
-            'Serialize the shape to the desired wire format.',
-            '',
-            '@return void'
+            'Serialize the shape to the desired wire format.'
         ]);
         $writer->writeLine(
             'public function serialize(ShapeSerializerInterface $serializer, '
@@ -1518,9 +1516,7 @@ final class StructureGenerator
         $members = $this->getMembersIndexed($shapeId);
 
         $writer->writeDocBlock([
-            'Serialize the shape members to the desired wire format.',
-            '',
-            '@return void'
+            'Serialize the shape members to the desired wire format.'
         ]);
         if (empty($members)) {
             $writer->writeLine(
@@ -2020,8 +2016,8 @@ final class StructureGenerator
             $memberDoc = $memberTraits['smithy.api#documentation'] ?? null;
             if ($memberDoc !== null) {
                 $cleanDoc = $this->cleanDocumentation((string) $memberDoc);
-                if ($phpType->docType === null
-                    || $phpType->docType === $phpType->typeHint
+                if ($cleanDoc !== '' && ($phpType->docType === null
+                    || $phpType->docType === $phpType->typeHint)
                 ) {
                     $docType = $phpType->nullable();
                     $paramLine = "@param {$docType} \${$propertyName} "

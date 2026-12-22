@@ -274,9 +274,7 @@ final class UnionGenerator
         // so every variant inherits the same dispatch into
         // `serializeUnion()`.
         $writer->writeDocBlock([
-            'Serialize the shape to the desired wire format.',
-            '',
-            '@return void'
+            'Serialize the shape to the desired wire format.'
         ]);
         $writer->writeLine(
             'public function serialize(ShapeSerializerInterface $serializer, '
@@ -604,8 +602,7 @@ final class UnionGenerator
             'Create a union variant from a tag and value.',
             '',
             '@param string $tag The variant name',
-            '@param mixed $value The variant value',
-            '@return self'
+            '@param mixed $value The variant value'
         ]);
         $writer->writeLine('public static function create(string $tag, mixed $value): self');
         $writer->openBlock('{');
@@ -650,8 +647,7 @@ final class UnionGenerator
             'Create a known union variant from its schema member index.',
             '',
             '@param int $index The variant member index',
-            '@param mixed $value The variant value',
-            '@return self'
+            '@param mixed $value The variant value'
         ]);
         $writer->writeLine(
             'public static function createByIndex(int $index, mixed $value): self'

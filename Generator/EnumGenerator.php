@@ -190,10 +190,7 @@ final class EnumGenerator
             '',
             'Known values are cached as singletons.',
             'Unknown values create a fresh instance',
-            "for forward-compatibility with newer service versions.",
-            '',
-            "@param {$backingType} \$value",
-            '@return self'
+            "for forward-compatibility with newer service versions."
         ]);
         $writer->writeLine("public static function fromValue({$backingType} \$value): self");
         $writer->openBlock('{');
@@ -268,9 +265,7 @@ final class EnumGenerator
             ? 'serializeInteger'
             : 'serializeString';
         $writer->writeDocBlock([
-            'Serialize the shape to the desired wire format.',
-            '',
-            '@return void'
+            'Serialize the shape to the desired wire format.'
         ]);
         $writer->writeLine(
             'public function serialize(ShapeSerializerInterface $serializer, '
