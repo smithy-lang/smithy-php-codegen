@@ -981,7 +981,7 @@ final class SmithyModel
     {
         return array_filter(
             $this->shapes,
-            fn(array $shape) => ($shape['type'] ?? '') === 'structure'
+            fn(array $shape): bool => ($shape['type'] ?? '') === 'structure'
         );
     }
 
@@ -994,7 +994,7 @@ final class SmithyModel
     {
         return array_filter(
             $this->shapes,
-            fn(array $shape) => in_array(
+            fn(array $shape): bool => in_array(
                 $shape['type'] ?? '',
                 ['enum', 'intEnum'],
                 true
@@ -1011,7 +1011,7 @@ final class SmithyModel
     {
         return array_filter(
             $this->shapes,
-            fn(array $shape) => ($shape['type'] ?? '') === 'union'
+            fn(array $shape): bool => ($shape['type'] ?? '') === 'union'
         );
     }
 
@@ -1024,7 +1024,7 @@ final class SmithyModel
     {
         return array_filter(
             $this->shapes,
-            fn(array $shape) => ($shape['type'] ?? '') === 'operation'
+            fn(array $shape): bool => ($shape['type'] ?? '') === 'operation'
         );
     }
 
@@ -1037,7 +1037,7 @@ final class SmithyModel
     {
         return array_filter(
             $this->shapes,
-            fn(array $shape) => ($shape['type'] ?? '') === 'service'
+            fn(array $shape): bool => ($shape['type'] ?? '') === 'service'
         );
     }
 
