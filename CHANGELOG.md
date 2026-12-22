@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.1.0-RC.12 - 2026-12-22
+
+### Breaking changes
+
+- withMaxItems() moves from Paginator to the new ItemPaginator, which generated clients return for operations that model both items and a page size. Paginator is now extensible.
+
+### Features
+
+- Declare modeled errors and the service exception with @throws on generated operation methods.
+- Add ItemPaginator and AbstractClient::createItemPaginator() so withMaxItems() is available only where the operation supports it.
+
+### Enhancements
+
+- Generated code no longer carries docblock tags that only repeat the native type, e.g. `@return void`.
+
+### Miscellaneous
+
+- Add native return and param types to closures and arrow functions.
+
 ## 0.1.0-RC.11 - 2026-12-21
 
 ### Bug fixes
